@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D Воксельная Новогодняя Ёлка — Управление Жестами Рук</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <!-- Three.js (WebGL 3D рендеринг инстансов и частиц) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <!-- MediaPipe Hands (трекинг 21 точки одной и двух рук в реальном времени) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+  <!-- Модули приложения -->
+  <script defer src="js/config.js"></script>
+  <script defer src="js/voxelBuilder.js"></script>
+  <script defer src="js/scene3d.js"></script>
+  <script defer src="js/handTracking.js"></script>
+  <script defer src="js/main.js"></script>
+</head>
+<body>
+  <div id="app-container">
+    <!-- ==================== ВЕРХНЯЯ ЧАСТЬ: ВЕБ-КАМЕРА И СКЕЛЕТ РУК ==================== -->
+    <section id="top-pane" aria-label="Поток веб-камеры и трекинг скелета рук">
+      <!-- Скрытый/фоновый элемент видео (зеркалится и синхронизируется с canvas) -->
+      <video id="webcam-video" playsinline muted autoplay></video>
+      <!-- Холст отрисовки зеркального видео / виртуального скелета рук (21 точка + рёбра) -->
+      <canvas id="hand-canvas"></canvas>
+
+      <!-- Верхняя панель статусов -->
+      <header class="hud-bar top-hud">
+        <div class="status-cluster">
+          <div id="camera-status-badge" class="status-badge status-fallback" title="Статус камеры и модели MediaPipe">
+            <span class="status-dot"></span>
+            <span id="camera-status-text">Инициализация…</span>
+          </div>
+          <div id="hands-count-badge" class="status-badge subtle-badge">
+            <span id="hands-count-text">Руки: 0</span>
+          </div>
+          <div id="fps-badge" class="status-badge subtle-badge">
+            <span id="fps-text">60 FPS</span>
+          </div>
+        </div>
+
+        <div class="actions-cluster">
+          <button id="btn-toggle-camera" class="hud-btn primary-btn" type="button" title="Включить или выключить веб-камеру">
+            <span class="btn-icon" id="camera-btn-icon">📷</span>
+            <span id="camera-btn-label">Включить камеру</span>
+          </button>
+          <button id="btn-gesture-mode" class="hud-btn" type="button" title="Переключить режим реакции на жесты">
+            <span id="gesture-mode-label">Режим: Жесты 1–7</span>
+          </button>
+          <button id="btn-help" class="hud-btn icon-only-btn" type="button" title="Памятка по жестам и управлению" aria-label="Справка по жестам">
+            ?
+          </button>
+        </div>
+      </header>
+
+      <!-- Индикатор текущего распознанного жеста и активного этапа -->
+      <div class="gesture-indicator-card" id="gesture-card">
+        <div class="gesture-ring-wrap">
+          <svg class="hold-ring-svg" viewBox="0 0 48 48">
+            <circle class="hold-ring-bg" cx="24" cy="24" r="20"></circle>
+            <circle class="hold-ring-progress" id="gesture-hold-circle" cx="24" cy="24" r="20"></circle>
+          </svg>
+          <span class="gesture-emoji" id="current-gesture-icon">✊</span>
+        </div>
+        <div class="gesture-info">
+          <div class="gesture-label-row">
+            <span class="gesture-tag" id="gesture-source-tag">Ручной / Демо</span>
+            <span class="gesture-name" id="current-gesture-name">База и старт сборки</span>
+          </div>
+          <div class="stage-pill-line" id="top-stage-indicator">
+            Этап 1 из 7 • Ось и кольца основания
+          </div>
+        </div>
+      </div>
+
+      <!-- Уведомление об ошибке камеры / подсказка Fallback-режима -->
+      <div id="camera-notice" class="camera-notice hidden" role="status">
+        <span id="camera-notice-text"></span>
+        <button id="btn-dismiss-notice" class="notice-close" type="button" aria-label="Скрыть">✕</button>
+      </div>
+    </section>
+
+    <!-- ==================== РАЗДЕЛИТЕЛЬ SPLIT-SCREEN ==================== -->
+    <div id="split-resizer" role="separator" aria-orientation="horizontal" title="Потяните, чтобы изменить высоту панелей">
+      <div class="resizer-grip"></div>
+    </div>
+
+    <!-- ==================== НИЖНЯЯ ЧАСТЬ: КОСМОС, СНЕГ И 3D ВОКСЕЛЬНАЯ ЁЛКА ==================== -->
+    <section id="bottom-pane" aria-label="3D-сцена сборки новогодней воксельной ёлки">
+      <canvas id="scene-canvas"></canvas>
+
+      <!-- Плавающий заголовок текущего этапа в 3D-сцене -->
+      <div class="scene-stage-banner" id="scene-stage-banner">
+        <div class="banner-step" id="banner-step-num">ЭТАП 1</div>
+        <div class="banner-title" id="banner-stage-title">База и старт сборки</div>
+        <div class="banner-desc" id="banner-stage-desc">Появление центральной вертикальной оси и концентрических колец из блоков</div>
+      </div>
+
+      <!-- Кнопка сворачивания/разворачивания панели ручного управления -->
+      <button id="btn-toggle-dock" class="dock-collapse-btn" type="button" title="Свернуть или развернуть пульт управления">
+        <span id="dock-toggle-icon">▾</span> Пульт управления
+      </button>
+
+      <!-- Нижняя панель ручного и Fallback-управления -->
+      <aside class="control-dock" id="control-dock">
+        <!-- Кнопки быстрого переключения этапов / жестов -->
+        <div class="dock-row stages-row" id="stage-buttons-container">
+          <!-- Генерируется из config.js + интерактивные обработчики -->
+        </div>
+
+        <!-- Ползунок плавного перехода по этапам + доп. контролы -->
+        <div class="dock-row controls-row">
+          <div class="slider-group">
+            <label for="stage-slider" class="control-label">
+              <span>Прогресс сборки:</span>
+              <strong id="stage-slider-val">1.0</strong>
+            </label>
+            <input
+              type="range"
+              id="stage-slider"
+              min="1"
+              max="7"
+              step="0.01"
+              value="1"
+              aria-label="Плавный ползунок этапов сборки ёлки"
+            />
+          </div>
+
+          <div class="quick-controls">
+            <button id="btn-auto-play" class="ctrl-chip" type="button" title="Автоматическая демонстрация всех 7 этапов">
+              ▶ Авто-шоу
+            </button>
+            <div class="emblem-switch" role="group" aria-label="Силуэт на кроне (Этап 6)">
+              <button id="btn-emblem-deer" class="ctrl-chip active" type="button" title="Светящийся олень на кроне">
+                🦌 Олень
+              </button>
+              <button id="btn-emblem-heart" class="ctrl-chip" type="button" title="Светящееся сердце (жест двумя руками)">
+                🫶 Сердце
+              </button>
+            </div>
+            <button id="btn-spin-toggle" class="ctrl-chip" type="button" title="Плавное авто-вращение 3D-сцены">
+              🔄 Вращение
+            </button>
+            <button id="btn-reset-view" class="ctrl-chip icon-chip" type="button" title="Сбросить ракурс и зум камеры">
+              🎯
+            </button>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- ==================== МОДАЛЬНОЕ ОКНО СПРАВКИ ПО ЖЕСТАМ ==================== -->
+    <div id="help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="help-modal-title">Управление жестами рук и мышью</h2>
+          <button id="btn-close-help" class="modal-close-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="modal-lead">
+            Покажите руку (или две руки) перед веб-камерой и удерживайте жест ~0.4 сек для плавного перехода, либо используйте пульт внизу экрана.
+          </p>
+          <div class="gesture-grid">
+            <div class="gesture-help-item">
+              <span class="gh-icon">✊</span>
+              <div>
+                <strong>Этап 1 — Кулак (0 пальцев)</strong>
+                <p>Появление вертикального ствола и концентрических колец основания.</p>
+              </div>
+            </div>
+            <div class="gesture-help-item">
+              <span class="gh-icon">☝️</span>
+              <div>
+                <strong>Этап 2 — 1 палец вверх</strong>
+                <p>Восходящая спираль из блоков и искр формирует конус кроны снизу вверх.</p>
+              </div>
+            </div>
+            <div class="gesture-help-item">
+              <span class="gh-icon">✌️</span>
+              <div>
+                <strong>Этап 3 — 2 пальца (Знак V)</strong>
+                <p>Загорается звезда на макушке, плотная хвоя с тёплыми акцентными огоньками.</p>
+              </div>
+            </div>
+            <div class="gesture-help-item">
+              <span class="gh-icon">🤟</span>
+              <div>
+                <strong>Этап 4 — 3 пальца вверх</strong>
+                <p>Яркая разноцветная гирлянда (красный, синий, зелёный, золотой, фиолетовый).</p>
+              </div>
+            </div>
+            <div class="gesture-help-item">
+              <span class="gh-icon">🖖</span>
+              <div>
+                <strong>Этап 5 — 4 пальца вверх</strong>
+                <p>У подножия ёлки вырастают подарочные коробки с бантами и лентами.</p>
+              </div>
+            </div>
+            <div class="gesture-help-item">
+              <span class="gh-icon">🖐️</span>
+              <div>
+                <strong>Этап 6 — Открытая ладонь (5 пальцев)</strong>
+                <p>На передней части кроны проявляется силуэт светящегося оленя.</p>
+              </div>
+            </div>
+            <div class="gesture-help-item">
+              <span class="gh-icon">🫶</span>
+              <div>
+                <strong>Две руки «Сердце» (Этап 6)</strong>
+                <p>Соедините большие и указательные пальцы двух рук — на ёлке засияет сердце!</p>
+              </div>
+            </div>
+            <div class="gesture-help-item">
+              <span class="gh-icon">👌</span>
+              <div>
+                <strong>Этап 7 — Щипок «ОК» + движение руки</strong>
+                <p>Двигайте рукой влево-вправо и вверх-вниз для вращения 3D-сцены и снежного вихря.</p>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer-tip">
+            <span>🖱️ <strong>Мышь / Тач:</strong> перетаскивание вращает ёлку на 360°, колесо мыши / щипок меняет масштаб. Клавиши <code>1</code>–<code>7</code> переключают этапы, <code>Space</code> — Авто-шоу.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
